@@ -1,31 +1,17 @@
 from django.urls import path
 
-from .views import AuthEndpointNotImplemented, CurrentUserEndpointNotImplemented
+from .views import (
+    AlterarSenhaView,
+    CadastroView,
+    LoginView,
+    RenovarTokenView,
+    UsuarioAtualView,
+)
 
 urlpatterns = [
-    path(
-        'cadastro/',
-        AuthEndpointNotImplemented.as_view(),
-        name='cadastro',
-    ),
-    path(
-        'login/',
-        AuthEndpointNotImplemented.as_view(),
-        name='login',
-    ),
-    path(
-        'renovar/',
-        AuthEndpointNotImplemented.as_view(),
-        name='renovar',
-    ),
-    path(
-        'eu/',
-        CurrentUserEndpointNotImplemented.as_view(),
-        name='eu',
-    ),
-    path(
-        'alterar-senha/',
-        AuthEndpointNotImplemented.as_view(),
-        name='alterar-senha',
-    ),
+    path('cadastro/', CadastroView.as_view(), name='cadastro'),
+    path('login/', LoginView.as_view(), name='login'),
+    path('renovar/', RenovarTokenView.as_view(), name='renovar'),
+    path('eu/', UsuarioAtualView.as_view(), name='eu'),
+    path('alterar-senha/', AlterarSenhaView.as_view(), name='alterar-senha'),
 ]
