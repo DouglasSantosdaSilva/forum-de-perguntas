@@ -4,6 +4,8 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     DisciplinaViewSet,
     PerguntaViewSet,
+    PerfilPublicoView,
+    RankingUsuariosView,
     RespostaListaCriacaoView,
     RespostaViewSet,
 )
@@ -20,5 +22,7 @@ urlpatterns = [
         RespostaListaCriacaoView.as_view(),
         name='pergunta-respostas',
     ),
+    path('usuarios/ranking/', RankingUsuariosView.as_view(), name='usuario-ranking'),
+    path('usuarios/<int:pk>/', PerfilPublicoView.as_view(), name='usuario-perfil'),
     path('auth/', include('api.auth_urls')),
 ]

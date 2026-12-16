@@ -901,3 +901,156 @@ class RespostaAPITests(APITestCase):
         switch_vote = self.client.post(vote_url, {'valor': 1}, format='json')
         self.assertEqual(switch_vote.data, {'pontuacao': 1, 'meu_voto': 1})
         self.assertEqual(Voto.objects.filter(resposta=resposta).count(), 1)
+
+
+class PublicUserStatsAPITests(APITestCase):
+    def setUp(self):
+        self.disciplina = Disciplina.objects.create(
+            nome='Programação Orientada a Serviços',
+            sigla='POS',
+            cor='#336699',
+        )
+
+    def create_user(self, username, nome):
+        return User.objects.create_user(
+            username=username,
+            email=username,
+            password=STRONG_PASSWORD,
+            first_name=nome,
+        )
+
+    def test_public_profile_calculates_counts_and_reputation(self):
+        user = self.create_user('profile@example.com', 'Perfil Público')
+        voter_one = self.create_user('voter1@example.com', 'Votante Um')
+        voter_two = self.create_user('voter2@example.com', 'Votante Dois')
+        question_one = Pergunta.objects.create(
+            autor=user,
+            disciplina=self.disciplina,
+            titulo='Primeira pergunta',
+            texto='Conteúdo',
+        )
+        Pergunta.objects.create(
+            autor=user,
+            disciplina=self.disciplina,
+            titulo='Segunda pergunta',
+            texto='Conteúdo',
+        )
+        accepted_answer = Resposta.objects.create(
+            pergunta=question_one,
+            autor=user,
+            texto='Resposta aceita',
+            aceita=True,
+        )
+        other_answer = Resposta.objects.create(
+            pergunta=question_one,
+            autor=user,
+            texto='Outra resposta',
+        )
+        Voto.objects.create(
+            resposta=accepted_answer,
+            usuario=voter_one,
+            valor=Voto.Valor.POSITIVO,
+        )
+        Voto.objects.create(
+            resposta=accepted_answer,
+            usuario=voter_two,
+            valor=Voto.Valor.NEGATIVO,
+        )
+        Voto.objects.create(
+            resposta=other_answer,
+            usuario=voter_one,
+            valor=Voto.Valor.NEGATIVO,
+        )
+
+        with self.assertNumQueries(1):
+            response = self.client.get(
+                reverse('usuario-perfil', args=[user.pk])
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data,
+            {
+                'id': user.pk,
+                'nome': 'Perfil Público',
+                'perguntas_criadas': 2,
+                'respostas_publicadas': 2,
+                'respostas_aceitas': 1,
+                'reputacao': 9,
+            },
+        )
+        self.assertNotIn('email', response.data)
+        self.assertNotIn('is_staff', response.data)
+        missing_user = self.client.get(
+            reverse('usuario-perfil', args=[999999])
+        )
+        self.assertEqual(missing_user.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_ranking_limits_to_ten_orders_ties_and_excludes_nonparticipants(self):
+        participants = [
+            self.create_user(f'user{index}@example.com', f'Usuário {index}')
+            for index in range(12)
+        ]
+        questions = [
+            Pergunta.objects.create(
+                autor=user,
+                disciplina=self.disciplina,
+                titulo=f'Pergunta de {user.first_name}',
+                texto='Conteúdo',
+            )
+            for user in participants
+        ]
+        high_reputation_answer = Resposta.objects.create(
+            pergunta=questions[0],
+            autor=participants[0],
+            texto='Resposta aceita',
+            aceita=True,
+        )
+        Voto.objects.create(
+            resposta=high_reputation_answer,
+            usuario=participants[1],
+            valor=Voto.Valor.POSITIVO,
+        )
+        vote_only_user = self.create_user(
+            'vote-only@example.com',
+            'Somente votante',
+        )
+        Voto.objects.create(
+            resposta=high_reputation_answer,
+            usuario=vote_only_user,
+            valor=Voto.Valor.NEGATIVO,
+        )
+        nonparticipant = self.create_user(
+            'nonparticipant@example.com',
+            'Sem participação',
+        )
+
+        with self.assertNumQueries(1):
+            response = self.client.get(reverse('usuario-ranking'))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 10)
+        self.assertEqual(
+            [entry['posicao'] for entry in response.data],
+            list(range(1, 11)),
+        )
+        expected_ids = [participants[0].pk] + sorted(
+            user.pk for user in participants[1:]
+        )[:9]
+        self.assertEqual(
+            [entry['id'] for entry in response.data],
+            expected_ids,
+        )
+        self.assertEqual(response.data[0]['reputacao'], 10)
+        self.assertNotIn(
+            vote_only_user.pk,
+            [entry['id'] for entry in response.data],
+        )
+        self.assertNotIn(
+            nonparticipant.pk,
+            [entry['id'] for entry in response.data],
+        )
+        self.assertEqual(
+            set(response.data[0]),
+            {'posicao', 'id', 'nome', 'reputacao'},
+        )

@@ -44,13 +44,16 @@ from .serializers import (
     FecharPerguntaSerializer,
     LoginSerializer,
     MensagemSerializer,
+    PerfilPublicoSerializer,
     PerguntaReadSerializer,
     PerguntaWriteSerializer,
+    RankingUsuarioSerializer,
     RespostaSerializer,
     UsuarioBasicoSerializer,
     VotarRespostaSerializer,
     VotoResultadoSerializer,
 )
+from .user_stats import usuarios_com_estatisticas, usuarios_para_ranking
 
 
 class CadastroView(generics.CreateAPIView):
@@ -390,3 +393,31 @@ class RespostaViewSet(
             {'pontuacao': pontuacao, 'meu_voto': meu_voto},
             status=status.HTTP_200_OK,
         )
+
+
+class PerfilPublicoView(generics.RetrieveAPIView):
+    serializer_class = PerfilPublicoSerializer
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get_queryset(self):
+        return usuarios_com_estatisticas()
+
+
+class RankingUsuariosView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        usuarios = usuarios_para_ranking()[:10]
+        dados = [
+            {
+                'posicao': posicao,
+                'id': usuario.pk,
+                'nome': usuario.first_name,
+                'reputacao': usuario.reputacao,
+            }
+            for posicao, usuario in enumerate(usuarios, start=1)
+        ]
+        serializer = RankingUsuarioSerializer(dados, many=True)
+        return Response(serializer.data)

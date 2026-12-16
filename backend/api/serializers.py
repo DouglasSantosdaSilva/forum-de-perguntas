@@ -242,3 +242,30 @@ class VotarRespostaSerializer(serializers.Serializer):
 class VotoResultadoSerializer(serializers.Serializer):
     pontuacao = serializers.IntegerField()
     meu_voto = serializers.IntegerField()
+
+
+class PerfilPublicoSerializer(serializers.ModelSerializer):
+    nome = serializers.CharField(source='first_name', read_only=True)
+    perguntas_criadas = serializers.IntegerField(read_only=True)
+    respostas_publicadas = serializers.IntegerField(read_only=True)
+    respostas_aceitas = serializers.IntegerField(read_only=True)
+    reputacao = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = User
+        fields = (
+            'id',
+            'nome',
+            'perguntas_criadas',
+            'respostas_publicadas',
+            'respostas_aceitas',
+            'reputacao',
+        )
+        read_only_fields = fields
+
+
+class RankingUsuarioSerializer(serializers.Serializer):
+    posicao = serializers.IntegerField()
+    id = serializers.IntegerField()
+    nome = serializers.CharField()
+    reputacao = serializers.IntegerField()
