@@ -942,7 +942,7 @@ class RespostaAPITests(APITestCase):
         )
         self.assertEqual(
             self_vote_response.status_code,
-            status.HTTP_403_FORBIDDEN,
+            status.HTTP_400_BAD_REQUEST,
         )
 
         self.client.force_authenticate(user=self.author)

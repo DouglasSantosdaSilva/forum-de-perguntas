@@ -374,7 +374,9 @@ class RespostaViewSet(
             if resposta is None:
                 raise NotFound('Resposta não encontrada.')
             if resposta.autor_id == request.user.pk:
-                raise PermissionDenied('Não é permitido votar na própria resposta.')
+                raise ValidationError(
+                    {'detail': 'Não é permitido votar na própria resposta.'}
+                )
 
             voto, criado = Voto.objects.get_or_create(
                 resposta=resposta,
