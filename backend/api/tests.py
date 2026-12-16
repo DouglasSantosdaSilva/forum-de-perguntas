@@ -348,7 +348,7 @@ class PerguntaAPITests(APITestCase):
         self.pergunta = Pergunta.objects.create(
             autor=self.author,
             disciplina=self.disciplina,
-            titulo='Alpha inicial',
+            titulo='Alpha pergunta inicial',
             texto='Texto da pergunta',
         )
         self.list_url = reverse('pergunta-list')
@@ -439,7 +439,7 @@ class PerguntaAPITests(APITestCase):
     def test_create_requires_authentication_and_ignores_server_managed_fields(self):
         payload = {
             'disciplina': self.disciplina.pk,
-            'titulo': 'Nova pergunta',
+            'titulo': 'Nova pergunta de estudante',
             'texto': 'Conteúdo novo',
             'autor': self.other_user.pk,
             'status': Pergunta.Status.FECHADA,
@@ -470,6 +470,40 @@ class PerguntaAPITests(APITestCase):
             '2000-01-01T00:00:00+00:00',
         )
 
+    def test_create_validates_minimum_title_length(self):
+        self.client.force_authenticate(user=self.author)
+
+        for title, expected_status in (
+            ('x' * 14, status.HTTP_400_BAD_REQUEST),
+            ('x' * 15, status.HTTP_201_CREATED),
+            ('x' * 16, status.HTTP_201_CREATED),
+        ):
+            with self.subTest(title_length=len(title)):
+                response = self.client.post(
+                    self.list_url,
+                    {
+                        'disciplina': self.disciplina.pk,
+                        'titulo': title,
+                        'texto': 'Conteúdo da pergunta',
+                    },
+                    format='json',
+                )
+                self.assertEqual(response.status_code, expected_status)
+
+    def test_patch_rejects_title_shorter_than_minimum(self):
+        original_title = self.pergunta.titulo
+        self.client.force_authenticate(user=self.author)
+
+        response = self.client.patch(
+            self.detail_url,
+            {'titulo': 'x' * 14},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.pergunta.refresh_from_db()
+        self.assertEqual(self.pergunta.titulo, original_title)
+
     def test_detail_is_public_and_increments_views_without_touching_timestamps(self):
         original_created = self.pergunta.criada_em
         original_updated = self.pergunta.atualizada_em
@@ -488,7 +522,7 @@ class PerguntaAPITests(APITestCase):
         self.client.force_authenticate(user=self.other_user)
         denied_response = self.client.patch(
             self.detail_url,
-            {'titulo': 'Não autorizado'},
+            {'titulo': 'Título não autorizado'},
             format='json',
         )
         self.assertEqual(
@@ -500,7 +534,7 @@ class PerguntaAPITests(APITestCase):
         response = self.client.patch(
             self.detail_url,
             {
-                'titulo': 'Título editado',
+                'titulo': 'Título editado pelo autor',
                 'status': Pergunta.Status.FECHADA,
                 'visualizacoes': 500,
                 'autor': self.other_user.pk,
@@ -509,7 +543,7 @@ class PerguntaAPITests(APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.pergunta.refresh_from_db()
-        self.assertEqual(self.pergunta.titulo, 'Título editado')
+        self.assertEqual(self.pergunta.titulo, 'Título editado pelo autor')
         self.assertEqual(self.pergunta.status, Pergunta.Status.ABERTA)
         self.assertEqual(self.pergunta.visualizacoes, 0)
         self.assertEqual(self.pergunta.autor, self.author)
@@ -539,7 +573,7 @@ class PerguntaAPITests(APITestCase):
         question_with_answer = Pergunta.objects.create(
             autor=self.author,
             disciplina=self.disciplina,
-            titulo='Com resposta',
+            titulo='Pergunta com resposta',
             texto='Texto',
         )
         Resposta.objects.create(

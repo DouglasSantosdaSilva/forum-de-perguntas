@@ -152,6 +152,8 @@ class PerguntaReadSerializer(PerguntaSerializerBase):
 
 
 class PerguntaWriteSerializer(PerguntaSerializerBase):
+    titulo = serializers.CharField(min_length=15, max_length=150)
+
     class Meta:
         model = Pergunta
         fields = (
