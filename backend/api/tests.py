@@ -692,6 +692,14 @@ class RespostaAPITests(APITestCase):
             [item['meu_voto'] for item in visitor_results],
             [0, 0],
         )
+        for ordering in ('texto', '-texto'):
+            ordered_response = self.client.get(
+                f'{self.list_url}?ordering={ordering}'
+            )
+            self.assertEqual(
+                [item['id'] for item in ordered_response.data['results']],
+                [accepted.pk, higher_score.pk],
+            )
         self.assertEqual(visitor_results[0]['autor']['nome'], 'Autor da resposta')
         self.assertEqual(visitor_results[0]['aceita'], True)
         self.assertIn('criada_em', visitor_results[0])

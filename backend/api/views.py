@@ -212,6 +212,7 @@ class PerguntaViewSet(viewsets.ModelViewSet):
 
 class RespostaListaCriacaoView(generics.ListCreateAPIView):
     serializer_class = RespostaSerializer
+    ordering_fields = ()
 
     def get_permissions(self):
         if self.request.method in ('GET', 'HEAD', 'OPTIONS'):
