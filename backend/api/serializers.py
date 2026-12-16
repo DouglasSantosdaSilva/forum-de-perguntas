@@ -271,3 +271,4 @@ class RankingUsuarioSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     nome = serializers.CharField()
     reputacao = serializers.IntegerField()
+    respostas_aceitas = serializers.IntegerField()

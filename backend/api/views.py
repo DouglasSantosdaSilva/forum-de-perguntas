@@ -427,6 +427,7 @@ class RankingUsuariosView(APIView):
                 'id': usuario.pk,
                 'nome': usuario.first_name,
                 'reputacao': usuario.reputacao,
+                'respostas_aceitas': usuario.respostas_aceitas,
             }
             for posicao, usuario in enumerate(usuarios, start=1)
         ]

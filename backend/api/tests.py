@@ -1104,6 +1104,10 @@ class PublicUserStatsAPITests(APITestCase):
             expected_ids,
         )
         self.assertEqual(response.data[0]['reputacao'], 10)
+        self.assertEqual(
+            [entry['respostas_aceitas'] for entry in response.data],
+            [1] + [0] * 9,
+        )
         self.assertNotIn(
             vote_only_user.pk,
             [entry['id'] for entry in response.data],
@@ -1114,7 +1118,13 @@ class PublicUserStatsAPITests(APITestCase):
         )
         self.assertEqual(
             set(response.data[0]),
-            {'posicao', 'id', 'nome', 'reputacao'},
+            {
+                'posicao',
+                'id',
+                'nome',
+                'reputacao',
+                'respostas_aceitas',
+            },
         )
 
     def test_ranking_openapi_schema_documents_list_response(self):
@@ -1137,5 +1147,11 @@ class PublicUserStatsAPITests(APITestCase):
                     'properties'
                 ]
             ),
-            {'posicao', 'id', 'nome', 'reputacao'},
+            {
+                'posicao',
+                'id',
+                'nome',
+                'reputacao',
+                'respostas_aceitas',
+            },
         )
