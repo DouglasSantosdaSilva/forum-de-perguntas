@@ -3,7 +3,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .models import Disciplina, Pergunta
+from .models import Disciplina, Pergunta, Resposta
 
 
 User = get_user_model()
@@ -297,3 +297,311 @@ class DisciplinaAPITests(APITestCase):
         delete_response = self.client.delete(detail_url)
         self.assertEqual(delete_response.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(Disciplina.objects.filter(pk=self.disciplina.pk).exists())
+
+
+class PerguntaAPITests(APITestCase):
+    def setUp(self):
+        self.author = User.objects.create_user(
+            username='author@example.com',
+            email='author@example.com',
+            password=STRONG_PASSWORD,
+            first_name='Autora',
+        )
+        self.other_user = User.objects.create_user(
+            username='other@example.com',
+            email='other@example.com',
+            password=STRONG_PASSWORD,
+            first_name='Outro',
+        )
+        self.staff_user = User.objects.create_user(
+            username='admin@example.com',
+            email='admin@example.com',
+            password=STRONG_PASSWORD,
+            first_name='Admin',
+            is_staff=True,
+        )
+        self.disciplina = Disciplina.objects.create(
+            nome='Programação Orientada a Serviços',
+            sigla='POS',
+            cor='#336699',
+        )
+        self.pergunta = Pergunta.objects.create(
+            autor=self.author,
+            disciplina=self.disciplina,
+            titulo='Alpha inicial',
+            texto='Texto da pergunta',
+        )
+        self.list_url = reverse('pergunta-list')
+        self.detail_url = reverse(
+            'pergunta-detail',
+            args=[self.pergunta.pk],
+        )
+
+    def test_public_list_contains_question_details_and_response_count(self):
+        Resposta.objects.create(
+            pergunta=self.pergunta,
+            autor=self.other_user,
+            texto='Uma resposta',
+        )
+
+        response = self.client.get(self.list_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        question_data = response.data['results'][0]
+        self.assertEqual(question_data['id'], self.pergunta.pk)
+        self.assertEqual(question_data['autor']['nome'], 'Autora')
+        self.assertEqual(question_data['disciplina']['id'], self.disciplina.pk)
+        self.assertEqual(question_data['status'], Pergunta.Status.ABERTA)
+        self.assertEqual(question_data['visualizacoes'], 0)
+        self.assertEqual(question_data['total_respostas'], 1)
+        self.assertIn('criada_em', question_data)
+
+    def test_list_filters_search_and_ordering(self):
+        question_with_answers = Pergunta.objects.create(
+            autor=self.author,
+            disciplina=self.disciplina,
+            titulo='Alpha com respostas',
+            texto='Resultado de busca',
+        )
+        for index in range(2):
+            Resposta.objects.create(
+                pergunta=question_with_answers,
+                autor=self.other_user,
+                texto=f'Resposta {index}',
+            )
+        other_discipline = Disciplina.objects.create(
+            nome='Banco de Dados',
+            sigla='BD',
+            cor='#123456',
+        )
+        Pergunta.objects.create(
+            autor=self.other_user,
+            disciplina=other_discipline,
+            titulo='Pergunta diferente',
+            texto='Outro conteúdo',
+            status=Pergunta.Status.RESOLVIDA,
+        )
+
+        query = (
+            f'?disciplina={self.disciplina.pk}'
+            f'&status={Pergunta.Status.ABERTA}'
+            f'&autor={self.author.pk}'
+            '&search=Alpha'
+            '&ordering=-total_respostas'
+        )
+        response = self.client.get(f'{self.list_url}{query}')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        results = response.data['results']
+        self.assertEqual(
+            [item['id'] for item in results],
+            [question_with_answers.pk, self.pergunta.pk],
+        )
+        self.assertEqual(
+            len(self.client.get(f'{self.list_url}?sem_resposta=true').data['results']),
+            2,
+        )
+        unanswered = self.client.get(
+            f'{self.list_url}?sem_resposta=true&disciplina={self.disciplina.pk}'
+        )
+        answered = self.client.get(
+            f'{self.list_url}?sem_resposta=false&disciplina={self.disciplina.pk}'
+        )
+        self.assertEqual(
+            [item['id'] for item in unanswered.data['results']],
+            [self.pergunta.pk],
+        )
+        self.assertEqual(
+            [item['id'] for item in answered.data['results']],
+            [question_with_answers.pk],
+        )
+
+    def test_create_requires_authentication_and_ignores_server_managed_fields(self):
+        payload = {
+            'disciplina': self.disciplina.pk,
+            'titulo': 'Nova pergunta',
+            'texto': 'Conteúdo novo',
+            'autor': self.other_user.pk,
+            'status': Pergunta.Status.FECHADA,
+            'visualizacoes': 99,
+            'criada_em': '2000-01-01T00:00:00Z',
+            'atualizada_em': '2000-01-01T00:00:00Z',
+        }
+        anonymous_response = self.client.post(
+            self.list_url,
+            payload,
+            format='json',
+        )
+        self.assertEqual(
+            anonymous_response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        self.client.force_authenticate(user=self.author)
+        response = self.client.post(self.list_url, payload, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        question = Pergunta.objects.get(pk=response.data['id'])
+        self.assertEqual(question.autor, self.author)
+        self.assertEqual(question.status, Pergunta.Status.ABERTA)
+        self.assertEqual(question.visualizacoes, 0)
+        self.assertNotEqual(
+            question.criada_em.isoformat(),
+            '2000-01-01T00:00:00+00:00',
+        )
+
+    def test_detail_is_public_and_increments_views_without_touching_timestamps(self):
+        original_created = self.pergunta.criada_em
+        original_updated = self.pergunta.atualizada_em
+
+        first_response = self.client.get(self.detail_url)
+        second_response = self.client.get(self.detail_url)
+
+        self.assertEqual(first_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(first_response.data['visualizacoes'], 1)
+        self.assertEqual(second_response.data['visualizacoes'], 2)
+        self.pergunta.refresh_from_db()
+        self.assertEqual(self.pergunta.criada_em, original_created)
+        self.assertEqual(self.pergunta.atualizada_em, original_updated)
+
+    def test_patch_is_limited_to_author_or_staff_and_protected_fields(self):
+        self.client.force_authenticate(user=self.other_user)
+        denied_response = self.client.patch(
+            self.detail_url,
+            {'titulo': 'Não autorizado'},
+            format='json',
+        )
+        self.assertEqual(
+            denied_response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(user=self.author)
+        response = self.client.patch(
+            self.detail_url,
+            {
+                'titulo': 'Título editado',
+                'status': Pergunta.Status.FECHADA,
+                'visualizacoes': 500,
+                'autor': self.other_user.pk,
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.pergunta.refresh_from_db()
+        self.assertEqual(self.pergunta.titulo, 'Título editado')
+        self.assertEqual(self.pergunta.status, Pergunta.Status.ABERTA)
+        self.assertEqual(self.pergunta.visualizacoes, 0)
+        self.assertEqual(self.pergunta.autor, self.author)
+
+        Pergunta.objects.filter(pk=self.pergunta.pk).update(
+            status=Pergunta.Status.FECHADA
+        )
+        closed_author_response = self.client.patch(
+            self.detail_url,
+            {'titulo': 'Alterar fechada'},
+            format='json',
+        )
+        self.assertEqual(
+            closed_author_response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(user=self.staff_user)
+        admin_response = self.client.patch(
+            self.detail_url,
+            {'titulo': 'Edição administrativa'},
+            format='json',
+        )
+        self.assertEqual(admin_response.status_code, status.HTTP_200_OK)
+
+    def test_delete_requires_author_without_answers_or_staff(self):
+        question_with_answer = Pergunta.objects.create(
+            autor=self.author,
+            disciplina=self.disciplina,
+            titulo='Com resposta',
+            texto='Texto',
+        )
+        Resposta.objects.create(
+            pergunta=question_with_answer,
+            autor=self.other_user,
+            texto='Resposta',
+        )
+        with_answer_url = reverse(
+            'pergunta-detail',
+            args=[question_with_answer.pk],
+        )
+
+        self.client.force_authenticate(user=self.author)
+        denied_for_answer = self.client.delete(with_answer_url)
+        self.assertEqual(
+            denied_for_answer.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.client.force_authenticate(user=self.other_user)
+        denied_for_non_author = self.client.delete(self.detail_url)
+        self.assertEqual(
+            denied_for_non_author.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(user=self.author)
+        owner_delete = self.client.delete(self.detail_url)
+        self.assertEqual(owner_delete.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.client.force_authenticate(user=self.staff_user)
+        admin_delete = self.client.delete(with_answer_url)
+        self.assertEqual(admin_delete.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_close_is_staff_only_and_cannot_reopen(self):
+        close_url = reverse('pergunta-fechar', args=[self.pergunta.pk])
+        self.client.force_authenticate(user=self.author)
+        denied_response = self.client.post(
+            close_url,
+            {'motivo': 'Encerrada'},
+            format='json',
+        )
+        self.assertEqual(
+            denied_response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(user=self.staff_user)
+        missing_reason = self.client.post(close_url, {}, format='json')
+        self.assertEqual(
+            missing_reason.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        response = self.client.post(
+            close_url,
+            {'motivo': 'Discussão concluída'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn('mensagem', response.data)
+        self.pergunta.refresh_from_db()
+        self.assertEqual(self.pergunta.status, Pergunta.Status.FECHADA)
+        self.assertEqual(
+            self.pergunta.motivo_fechamento,
+            'Discussão concluída',
+        )
+
+        reopen_attempt = self.client.patch(
+            self.detail_url,
+            {'status': Pergunta.Status.ABERTA},
+            format='json',
+        )
+        self.assertEqual(reopen_attempt.status_code, status.HTTP_200_OK)
+        self.pergunta.refresh_from_db()
+        self.assertEqual(self.pergunta.status, Pergunta.Status.FECHADA)
+
+        repeated_close = self.client.post(
+            close_url,
+            {'motivo': 'Outro motivo'},
+            format='json',
+        )
+        self.assertEqual(
+            repeated_close.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )

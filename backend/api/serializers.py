@@ -104,3 +104,84 @@ class DisciplinaSerializer(serializers.ModelSerializer):
         if hasattr(obj, 'perguntas_abertas'):
             return obj.perguntas_abertas
         return obj.perguntas.filter(status=Pergunta.Status.ABERTA).count()
+
+
+class PerguntaAutorSerializer(serializers.ModelSerializer):
+    nome = serializers.CharField(source='first_name', read_only=True)
+
+    class Meta:
+        model = User
+        fields = ('id', 'nome')
+
+
+class DisciplinaResumoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Disciplina
+        fields = ('id', 'nome', 'sigla', 'cor')
+
+
+class PerguntaSerializerBase(serializers.ModelSerializer):
+    autor = PerguntaAutorSerializer(read_only=True)
+    total_respostas = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_total_respostas(self, obj):
+        if hasattr(obj, 'total_respostas'):
+            return obj.total_respostas
+        return obj.respostas.count()
+
+
+class PerguntaReadSerializer(PerguntaSerializerBase):
+    disciplina = DisciplinaResumoSerializer(read_only=True)
+
+    class Meta:
+        model = Pergunta
+        fields = (
+            'id',
+            'autor',
+            'disciplina',
+            'titulo',
+            'texto',
+            'status',
+            'criada_em',
+            'atualizada_em',
+            'visualizacoes',
+            'motivo_fechamento',
+            'total_respostas',
+        )
+
+
+class PerguntaWriteSerializer(PerguntaSerializerBase):
+    class Meta:
+        model = Pergunta
+        fields = (
+            'id',
+            'autor',
+            'disciplina',
+            'titulo',
+            'texto',
+            'status',
+            'criada_em',
+            'atualizada_em',
+            'visualizacoes',
+            'motivo_fechamento',
+            'total_respostas',
+        )
+        read_only_fields = (
+            'id',
+            'autor',
+            'status',
+            'criada_em',
+            'atualizada_em',
+            'visualizacoes',
+            'motivo_fechamento',
+            'total_respostas',
+        )
+
+
+class FecharPerguntaSerializer(serializers.Serializer):
+    motivo = serializers.CharField()
+
+
+class MensagemSerializer(serializers.Serializer):
+    mensagem = serializers.CharField()
