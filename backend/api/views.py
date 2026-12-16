@@ -409,6 +409,7 @@ class RankingUsuariosView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
+    @extend_schema(responses={200: RankingUsuarioSerializer(many=True)})
     def get(self, request):
         usuarios = usuarios_para_ranking()[:10]
         dados = [

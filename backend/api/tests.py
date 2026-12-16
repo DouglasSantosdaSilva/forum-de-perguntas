@@ -1062,3 +1062,26 @@ class PublicUserStatsAPITests(APITestCase):
             set(response.data[0]),
             {'posicao', 'id', 'nome', 'reputacao'},
         )
+
+    def test_ranking_openapi_schema_documents_list_response(self):
+        response = self.client.get(reverse('schema'))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ranking_response = response.data['paths'][
+            '/api/usuarios/ranking/'
+        ]['get']['responses']['200']
+        response_schema = ranking_response['content'][
+            'application/json'
+        ]['schema']
+
+        self.assertEqual(response_schema['type'], 'array')
+        item_schema = response_schema['items']
+        component_name = item_schema['$ref'].rsplit('/', 1)[-1]
+        self.assertEqual(
+            set(
+                response.data['components']['schemas'][component_name][
+                    'properties'
+                ]
+            ),
+            {'posicao', 'id', 'nome', 'reputacao'},
+        )
