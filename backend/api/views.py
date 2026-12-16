@@ -132,6 +132,13 @@ class DisciplinaViewSet(viewsets.ModelViewSet):
         )
         return [permission() for permission in permission_classes]
 
+    def perform_destroy(self, instance):
+        if instance.perguntas.exists():
+            raise ValidationError(
+                {'detail': 'Não é possível excluir uma disciplina que possui perguntas.'}
+            )
+        super().perform_destroy(instance)
+
 
 class PerguntaViewSet(viewsets.ModelViewSet):
     queryset = Pergunta.objects.all()

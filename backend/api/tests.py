@@ -298,6 +298,26 @@ class DisciplinaAPITests(APITestCase):
         self.assertEqual(delete_response.status_code, status.HTTP_204_NO_CONTENT)
         self.assertFalse(Disciplina.objects.filter(pk=self.disciplina.pk).exists())
 
+    def test_cannot_delete_discipline_with_questions(self):
+        question = Pergunta.objects.create(
+            autor=self.user,
+            disciplina=self.disciplina,
+            titulo='Pergunta vinculada',
+            texto='Conteúdo',
+        )
+        self.client.force_authenticate(user=self.staff_user)
+
+        response = self.client.delete(
+            reverse('disciplina-detail', args=[self.disciplina.pk])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('possui perguntas', response.data['detail'])
+        self.assertTrue(
+            Disciplina.objects.filter(pk=self.disciplina.pk).exists()
+        )
+        self.assertTrue(Pergunta.objects.filter(pk=question.pk).exists())
+
 
 class PerguntaAPITests(APITestCase):
     def setUp(self):
