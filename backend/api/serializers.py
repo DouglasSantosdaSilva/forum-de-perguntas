@@ -1,8 +1,11 @@
 from django.contrib.auth import get_user_model, password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+
+from .models import Disciplina, Pergunta
 
 
 User = get_user_model()
@@ -86,3 +89,18 @@ class AlterarSenhaSerializer(serializers.Serializer):
             ) from exc
 
         return attrs
+
+
+class DisciplinaSerializer(serializers.ModelSerializer):
+    perguntas_abertas = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Disciplina
+        fields = ('id', 'nome', 'sigla', 'cor', 'perguntas_abertas')
+        read_only_fields = ('id', 'perguntas_abertas')
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_perguntas_abertas(self, obj):
+        if hasattr(obj, 'perguntas_abertas'):
+            return obj.perguntas_abertas
+        return obj.perguntas.filter(status=Pergunta.Status.ABERTA).count()

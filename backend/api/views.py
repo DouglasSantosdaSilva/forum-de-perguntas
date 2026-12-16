@@ -1,12 +1,15 @@
-from rest_framework import generics, status
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from django.db.models import Count, Q
+from rest_framework import generics, status, viewsets
+from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from .models import Disciplina, Pergunta
 from .serializers import (
     AlterarSenhaSerializer,
     CadastroSerializer,
+    DisciplinaSerializer,
     LoginSerializer,
     UsuarioBasicoSerializer,
 )
@@ -62,3 +65,28 @@ class AlterarSenhaView(APIView):
         user.save(update_fields=['password'])
 
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DisciplinaViewSet(viewsets.ModelViewSet):
+    serializer_class = DisciplinaSerializer
+    queryset = Disciplina.objects.all()
+    filterset_fields = ('nome', 'sigla')
+    search_fields = ('nome', 'sigla')
+    ordering_fields = ('nome', 'sigla')
+    ordering = ('nome',)
+
+    def get_queryset(self):
+        return Disciplina.objects.annotate(
+            perguntas_abertas=Count(
+                'perguntas',
+                filter=Q(perguntas__status=Pergunta.Status.ABERTA),
+            )
+        )
+
+    def get_permissions(self):
+        permission_classes = (
+            [AllowAny]
+            if self.action in ('list', 'retrieve')
+            else [IsAdminUser]
+        )
+        return [permission() for permission in permission_classes]

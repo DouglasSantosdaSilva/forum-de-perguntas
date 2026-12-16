@@ -3,6 +3,8 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from .models import Disciplina, Pergunta
+
 
 User = get_user_model()
 STRONG_PASSWORD = 'Forum-Strong-Password-2026!'
@@ -169,3 +171,129 @@ class AuthenticationTests(APITestCase):
         )
         user.refresh_from_db()
         self.assertTrue(user.check_password('Another-Strong-Password-2026!'))
+
+
+class DisciplinaAPITests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='regular@example.com',
+            email='regular@example.com',
+            password=STRONG_PASSWORD,
+        )
+        self.staff_user = User.objects.create_user(
+            username='staff@example.com',
+            email='staff@example.com',
+            password=STRONG_PASSWORD,
+            is_staff=True,
+        )
+        self.disciplina = Disciplina.objects.create(
+            nome='Programação Orientada a Serviços',
+            sigla='POS',
+            cor='#336699',
+        )
+
+    def test_list_is_public_and_includes_open_question_count(self):
+        for index in range(2):
+            Pergunta.objects.create(
+                autor=self.user,
+                disciplina=self.disciplina,
+                titulo=f'Pergunta aberta {index}',
+                texto='Conteúdo',
+                status=Pergunta.Status.ABERTA,
+            )
+        Pergunta.objects.create(
+            autor=self.user,
+            disciplina=self.disciplina,
+            titulo='Pergunta resolvida',
+            texto='Conteúdo',
+            status=Pergunta.Status.RESOLVIDA,
+        )
+
+        response = self.client.get(reverse('disciplina-list'))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['results'][0]['nome'], self.disciplina.nome)
+        self.assertEqual(response.data['results'][0]['perguntas_abertas'], 2)
+
+    def test_detail_is_public(self):
+        response = self.client.get(
+            reverse('disciplina-detail', args=[self.disciplina.pk])
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['id'], self.disciplina.pk)
+        self.assertEqual(response.data['perguntas_abertas'], 0)
+
+    def test_only_staff_can_create_and_model_validation_is_used(self):
+        url = reverse('disciplina-list')
+        data = {'nome': 'Banco de Dados', 'sigla': 'BD', 'cor': '#abcdef'}
+
+        anonymous_response = self.client.post(url, data, format='json')
+        self.assertEqual(
+            anonymous_response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        self.client.force_authenticate(user=self.user)
+        regular_user_response = self.client.post(url, data, format='json')
+        self.assertEqual(
+            regular_user_response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(user=self.staff_user)
+        invalid_color_response = self.client.post(
+            url,
+            {**data, 'cor': 'azul'},
+            format='json',
+        )
+        self.assertEqual(
+            invalid_color_response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        response = self.client.post(url, data, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['nome'], data['nome'])
+        self.assertEqual(response.data['perguntas_abertas'], 0)
+
+    def test_only_staff_can_update_and_delete(self):
+        detail_url = reverse(
+            'disciplina-detail',
+            args=[self.disciplina.pk],
+        )
+        self.client.force_authenticate(user=self.user)
+        denied_response = self.client.patch(
+            detail_url,
+            {'nome': 'Nome não autorizado'},
+            format='json',
+        )
+        self.assertEqual(
+            denied_response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(user=self.staff_user)
+        put_response = self.client.put(
+            detail_url,
+            {
+                'nome': 'Serviços',
+                'sigla': 'SRV',
+                'cor': '#123456',
+            },
+            format='json',
+        )
+        self.assertEqual(put_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(put_response.data['nome'], 'Serviços')
+
+        patch_response = self.client.patch(
+            detail_url,
+            {'nome': 'Serviços Web'},
+            format='json',
+        )
+        self.assertEqual(patch_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_response.data['nome'], 'Serviços Web')
+
+        delete_response = self.client.delete(detail_url)
+        self.assertEqual(delete_response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Disciplina.objects.filter(pk=self.disciplina.pk).exists())
