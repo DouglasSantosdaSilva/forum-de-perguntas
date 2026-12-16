@@ -18,3 +18,22 @@ class IsPerguntaAuthorOrAdmin(BasePermission):
             return not obj.respostas.exists()
 
         return False
+
+
+class IsRespostaAuthorOrAdmin(BasePermission):
+    def has_object_permission(self, request, view, obj):
+        if request.user.is_staff:
+            return True
+
+        return (
+            obj.autor_id == request.user.pk
+            and obj.pergunta.status == Pergunta.Status.ABERTA
+        )
+
+
+class IsPerguntaAuthor(BasePermission):
+    def has_object_permission(self, request, view, obj):
+        return (
+            obj.pergunta.autor_id == request.user.pk
+            and obj.autor_id != request.user.pk
+        )

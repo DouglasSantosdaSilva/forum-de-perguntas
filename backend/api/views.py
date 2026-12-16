@@ -1,9 +1,26 @@
-from django.db.models import Count, F, Q
+from django.db import transaction
+from django.db.models import (
+    Count,
+    Exists,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Subquery,
+    Sum,
+    Value,
+)
+from django.db.models.functions import Coalesce
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
-from rest_framework import generics, status, viewsets
+from rest_framework import generics, mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import (
+    NotFound,
+    PermissionDenied,
+    ValidationError,
+)
 from rest_framework.permissions import (
     AllowAny,
     IsAdminUser,
@@ -13,9 +30,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from .models import Disciplina, Pergunta
+from .models import Disciplina, Pergunta, Resposta, Voto
 from .filters import PerguntaFilter
-from .permissions import IsPerguntaAuthorOrAdmin
+from .permissions import (
+    IsPerguntaAuthor,
+    IsPerguntaAuthorOrAdmin,
+    IsRespostaAuthorOrAdmin,
+)
 from .serializers import (
     AlterarSenhaSerializer,
     CadastroSerializer,
@@ -25,7 +46,10 @@ from .serializers import (
     MensagemSerializer,
     PerguntaReadSerializer,
     PerguntaWriteSerializer,
+    RespostaSerializer,
     UsuarioBasicoSerializer,
+    VotarRespostaSerializer,
+    VotoResultadoSerializer,
 )
 
 
@@ -179,5 +203,190 @@ class PerguntaViewSet(viewsets.ModelViewSet):
 
         return Response(
             {'mensagem': 'Pergunta fechada com sucesso.'},
+            status=status.HTTP_200_OK,
+        )
+
+
+class RespostaListaCriacaoView(generics.ListCreateAPIView):
+    serializer_class = RespostaSerializer
+
+    def get_permissions(self):
+        if self.request.method in ('GET', 'HEAD', 'OPTIONS'):
+            permission_classes = [AllowAny]
+        else:
+            permission_classes = [IsAuthenticated]
+        return [permission() for permission in permission_classes]
+
+    def get_pergunta(self):
+        return get_object_or_404(
+            Pergunta,
+            pk=self.kwargs['pergunta_pk'],
+        )
+
+    def get_queryset(self):
+        queryset = Resposta.objects.filter(
+            pergunta=self.get_pergunta(),
+        ).select_related('autor')
+        queryset = queryset.annotate(
+            pontuacao_calculada=Coalesce(
+                Sum('votos__valor'),
+                Value(0),
+                output_field=IntegerField(),
+            )
+        )
+
+        if self.request.user.is_authenticated:
+            meu_voto = Voto.objects.filter(
+                resposta_id=OuterRef('pk'),
+                usuario=self.request.user,
+            ).values('valor')[:1]
+            queryset = queryset.annotate(
+                meu_voto=Coalesce(
+                    Subquery(meu_voto, output_field=IntegerField()),
+                    Value(0),
+                    output_field=IntegerField(),
+                )
+            )
+        else:
+            queryset = queryset.annotate(
+                meu_voto=Value(0, output_field=IntegerField())
+            )
+
+        return queryset.order_by('-aceita', '-pontuacao_calculada', 'criada_em')
+
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            pergunta = Pergunta.objects.select_for_update().filter(
+                pk=self.kwargs['pergunta_pk']
+            ).first()
+            if pergunta is None:
+                raise NotFound('Pergunta não encontrada.')
+            if pergunta.status == Pergunta.Status.FECHADA:
+                raise ValidationError(
+                    {'detail': 'Não é possível responder a uma pergunta fechada.'}
+                )
+            serializer.save(
+                pergunta=pergunta,
+                autor=self.request.user,
+            )
+
+
+class RespostaViewSet(
+    mixins.UpdateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    queryset = Resposta.objects.select_related('pergunta', 'autor')
+    serializer_class = RespostaSerializer
+    http_method_names = ['post', 'patch', 'delete', 'head', 'options']
+
+    def get_permissions(self):
+        if self.action == 'metadata':
+            permission_classes = [AllowAny]
+        elif self.action in ('partial_update', 'destroy'):
+            permission_classes = [
+                IsAuthenticated,
+                IsRespostaAuthorOrAdmin,
+            ]
+        elif self.action == 'aceitar':
+            permission_classes = [IsAuthenticated, IsPerguntaAuthor]
+        elif self.action == 'votar':
+            permission_classes = [IsAuthenticated]
+        else:
+            permission_classes = [IsAuthenticated]
+        return [permission() for permission in permission_classes]
+
+    def get_serializer_class(self):
+        if self.action == 'votar':
+            return VotarRespostaSerializer
+        if self.action == 'aceitar':
+            return MensagemSerializer
+        return RespostaSerializer
+
+    @extend_schema(
+        request=None,
+        responses={200: MensagemSerializer},
+    )
+    @action(detail=True, methods=['post'], url_path='aceitar')
+    def aceitar(self, request, pk=None):
+        resposta = self.get_object()
+        with transaction.atomic():
+            pergunta = Pergunta.objects.select_for_update().filter(
+                pk=resposta.pergunta_id
+            ).first()
+            if pergunta is None:
+                raise NotFound('Pergunta não encontrada.')
+            if pergunta.status == Pergunta.Status.FECHADA:
+                raise ValidationError(
+                    {'detail': 'Não é possível aceitar resposta de pergunta fechada.'}
+                )
+
+            resposta = Resposta.objects.select_for_update().filter(
+                pk=resposta.pk,
+                pergunta=pergunta,
+            ).first()
+            if resposta is None:
+                raise NotFound('Resposta não encontrada.')
+            if resposta.autor_id == pergunta.autor_id:
+                raise PermissionDenied('Não é permitido aceitar a própria resposta.')
+
+            Resposta.objects.filter(
+                pergunta=pergunta,
+                aceita=True,
+            ).exclude(pk=resposta.pk).update(aceita=False)
+            Resposta.objects.filter(pk=resposta.pk).update(aceita=True)
+            Pergunta.objects.filter(pk=pergunta.pk).update(
+                status=Pergunta.Status.RESOLVIDA,
+                atualizada_em=timezone.now(),
+            )
+
+        return Response(
+            {'mensagem': 'Resposta aceita com sucesso.'},
+            status=status.HTTP_200_OK,
+        )
+
+    @extend_schema(
+        request=VotarRespostaSerializer,
+        responses={200: VotoResultadoSerializer},
+    )
+    @action(detail=True, methods=['post'], url_path='votar')
+    def votar(self, request, pk=None):
+        resposta = self.get_object()
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        valor = serializer.validated_data['valor']
+
+        with transaction.atomic():
+            resposta = Resposta.objects.select_for_update().filter(
+                pk=resposta.pk
+            ).first()
+            if resposta is None:
+                raise NotFound('Resposta não encontrada.')
+            if resposta.autor_id == request.user.pk:
+                raise PermissionDenied('Não é permitido votar na própria resposta.')
+
+            voto, criado = Voto.objects.get_or_create(
+                resposta=resposta,
+                usuario=request.user,
+                defaults={'valor': valor},
+            )
+            if criado:
+                meu_voto = valor
+            elif voto.valor == valor:
+                voto.delete()
+                meu_voto = 0
+            else:
+                Voto.objects.filter(pk=voto.pk).update(valor=valor)
+                meu_voto = valor
+
+            pontuacao = (
+                Voto.objects.filter(resposta=resposta).aggregate(
+                    total=Sum('valor')
+                )['total']
+                or 0
+            )
+
+        return Response(
+            {'pontuacao': pontuacao, 'meu_voto': meu_voto},
             status=status.HTTP_200_OK,
         )

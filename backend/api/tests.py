@@ -3,7 +3,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .models import Disciplina, Pergunta, Resposta
+from .models import Disciplina, Pergunta, Resposta, Voto
 
 
 User = get_user_model()
@@ -605,3 +605,299 @@ class PerguntaAPITests(APITestCase):
             repeated_close.status_code,
             status.HTTP_400_BAD_REQUEST,
         )
+
+
+class RespostaAPITests(APITestCase):
+    def setUp(self):
+        self.author = User.objects.create_user(
+            username='question-author@example.com',
+            email='question-author@example.com',
+            password=STRONG_PASSWORD,
+            first_name='Autora da pergunta',
+        )
+        self.other_user = User.objects.create_user(
+            username='answer-author@example.com',
+            email='answer-author@example.com',
+            password=STRONG_PASSWORD,
+            first_name='Autor da resposta',
+        )
+        self.staff_user = User.objects.create_user(
+            username='staff@example.com',
+            email='staff@example.com',
+            password=STRONG_PASSWORD,
+            first_name='Admin',
+            is_staff=True,
+        )
+        self.disciplina = Disciplina.objects.create(
+            nome='Programação Orientada a Serviços',
+            sigla='POS',
+            cor='#336699',
+        )
+        self.pergunta = Pergunta.objects.create(
+            autor=self.author,
+            disciplina=self.disciplina,
+            titulo='Pergunta para respostas',
+            texto='Conteúdo',
+        )
+        self.list_url = reverse(
+            'pergunta-respostas',
+            args=[self.pergunta.pk],
+        )
+
+    def create_resposta(self, autor=None, **kwargs):
+        return Resposta.objects.create(
+            pergunta=self.pergunta,
+            autor=autor or self.other_user,
+            texto=kwargs.pop('texto', 'Texto da resposta'),
+            **kwargs,
+        )
+
+    def detail_url(self, resposta):
+        return reverse('resposta-detail', args=[resposta.pk])
+
+    def test_public_list_orders_accepted_then_score_and_returns_my_vote(self):
+        accepted = self.create_resposta(aceita=True)
+        higher_score = self.create_resposta(
+            autor=self.staff_user,
+            texto='Pontuação maior',
+        )
+        Voto.objects.create(
+            resposta=accepted,
+            usuario=self.staff_user,
+            valor=Voto.Valor.POSITIVO,
+        )
+        Voto.objects.create(
+            resposta=higher_score,
+            usuario=self.author,
+            valor=Voto.Valor.POSITIVO,
+        )
+        Voto.objects.create(
+            resposta=higher_score,
+            usuario=self.other_user,
+            valor=Voto.Valor.POSITIVO,
+        )
+
+        visitor_response = self.client.get(self.list_url)
+        self.assertEqual(visitor_response.status_code, status.HTTP_200_OK)
+        visitor_results = visitor_response.data['results']
+        self.assertEqual(
+            [item['id'] for item in visitor_results],
+            [accepted.pk, higher_score.pk],
+        )
+        self.assertEqual(
+            [item['pontuacao'] for item in visitor_results],
+            [1, 2],
+        )
+        self.assertEqual(
+            [item['meu_voto'] for item in visitor_results],
+            [0, 0],
+        )
+        self.assertEqual(visitor_results[0]['autor']['nome'], 'Autor da resposta')
+        self.assertEqual(visitor_results[0]['aceita'], True)
+        self.assertIn('criada_em', visitor_results[0])
+
+        self.client.force_authenticate(user=self.author)
+        authenticated_response = self.client.get(self.list_url)
+        self.assertEqual(
+            [item['meu_voto'] for item in authenticated_response.data['results']],
+            [0, 1],
+        )
+
+    def test_create_requires_authentication_and_uses_question_and_user(self):
+        payload = {
+            'texto': 'Minha resposta',
+            'pergunta': self.pergunta.pk + 1,
+            'autor': self.author.pk,
+            'aceita': True,
+            'criada_em': '2000-01-01T00:00:00Z',
+        }
+        anonymous_response = self.client.post(
+            self.list_url,
+            payload,
+            format='json',
+        )
+        self.assertEqual(
+            anonymous_response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        self.client.force_authenticate(user=self.other_user)
+        response = self.client.post(self.list_url, payload, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        resposta = Resposta.objects.get(pk=response.data['id'])
+        self.assertEqual(resposta.pergunta, self.pergunta)
+        self.assertEqual(resposta.autor, self.other_user)
+        self.assertFalse(resposta.aceita)
+
+        Pergunta.objects.filter(pk=self.pergunta.pk).update(
+            status=Pergunta.Status.RESOLVIDA
+        )
+        resolved_response = self.client.post(
+            self.list_url,
+            {'texto': 'Resposta após resolução'},
+            format='json',
+        )
+        self.assertEqual(
+            resolved_response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        Pergunta.objects.filter(pk=self.pergunta.pk).update(
+            status=Pergunta.Status.FECHADA
+        )
+        closed_response = self.client.post(
+            self.list_url,
+            {'texto': 'Resposta em pergunta fechada'},
+            format='json',
+        )
+        self.assertEqual(
+            closed_response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_edit_and_delete_permissions_follow_author_and_question_state(self):
+        resposta = self.create_resposta()
+        url = self.detail_url(resposta)
+
+        self.client.force_authenticate(user=self.author)
+        non_author_response = self.client.patch(
+            url,
+            {'texto': 'Não sou autor da resposta'},
+            format='json',
+        )
+        self.assertEqual(
+            non_author_response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(user=self.other_user)
+        edit_response = self.client.patch(
+            url,
+            {
+                'texto': 'Texto atualizado',
+                'pergunta': self.pergunta.pk + 1,
+                'autor': self.author.pk,
+                'aceita': True,
+                'criada_em': '2000-01-01T00:00:00Z',
+            },
+            format='json',
+        )
+        self.assertEqual(edit_response.status_code, status.HTTP_200_OK)
+        resposta.refresh_from_db()
+        self.assertEqual(resposta.texto, 'Texto atualizado')
+        self.assertEqual(resposta.pergunta, self.pergunta)
+        self.assertEqual(resposta.autor, self.other_user)
+        self.assertFalse(resposta.aceita)
+
+        Pergunta.objects.filter(pk=self.pergunta.pk).update(
+            status=Pergunta.Status.FECHADA
+        )
+        blocked_edit = self.client.patch(url, {'texto': 'Bloqueada'}, format='json')
+        blocked_delete = self.client.delete(url)
+        self.assertEqual(blocked_edit.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(blocked_delete.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=self.staff_user)
+        admin_edit = self.client.patch(url, {'texto': 'Edição administrativa'}, format='json')
+        self.assertEqual(admin_edit.status_code, status.HTTP_200_OK)
+        admin_delete = self.client.delete(url)
+        self.assertEqual(admin_delete.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_only_question_author_can_accept_non_own_response_atomically(self):
+        own_answer = self.create_resposta(autor=self.author, texto='Minha resposta')
+        first_answer = self.create_resposta(texto='Primeira resposta')
+        second_answer = self.create_resposta(
+            autor=self.staff_user,
+            texto='Segunda resposta',
+        )
+        first_answer.aceita = True
+        first_answer.save(update_fields=['aceita'])
+
+        self.client.force_authenticate(user=self.author)
+        own_response = self.client.post(
+            reverse('resposta-aceitar', args=[own_answer.pk]),
+            {},
+            format='json',
+        )
+        self.client.force_authenticate(user=self.staff_user)
+        non_author_response = self.client.post(
+            reverse('resposta-aceitar', args=[second_answer.pk]),
+            {},
+            format='json',
+        )
+        self.assertEqual(
+            own_response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            non_author_response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(user=self.author)
+        accept_response = self.client.post(
+            reverse('resposta-aceitar', args=[second_answer.pk]),
+            {},
+            format='json',
+        )
+        self.assertEqual(accept_response.status_code, status.HTTP_200_OK)
+        first_answer.refresh_from_db()
+        second_answer.refresh_from_db()
+        self.pergunta.refresh_from_db()
+        self.assertFalse(first_answer.aceita)
+        self.assertTrue(second_answer.aceita)
+        self.assertEqual(self.pergunta.status, Pergunta.Status.RESOLVIDA)
+
+        Pergunta.objects.filter(pk=self.pergunta.pk).update(
+            status=Pergunta.Status.FECHADA
+        )
+        closed_accept = self.client.post(
+            reverse('resposta-aceitar', args=[first_answer.pk]),
+            {},
+            format='json',
+        )
+        self.assertEqual(closed_accept.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_vote_toggle_switch_score_and_reject_self_vote(self):
+        resposta = self.create_resposta()
+        vote_url = reverse('resposta-votar', args=[resposta.pk])
+
+        unauthenticated_response = self.client.post(
+            vote_url,
+            {'valor': 1},
+            format='json',
+        )
+        self.assertEqual(
+            unauthenticated_response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        self.client.force_authenticate(user=self.other_user)
+        self_vote_response = self.client.post(
+            vote_url,
+            {'valor': 1},
+            format='json',
+        )
+        self.assertEqual(
+            self_vote_response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(user=self.author)
+        invalid_vote = self.client.post(
+            vote_url,
+            {'valor': 0},
+            format='json',
+        )
+        self.assertEqual(invalid_vote.status_code, status.HTTP_400_BAD_REQUEST)
+
+        upvote = self.client.post(vote_url, {'valor': 1}, format='json')
+        self.assertEqual(upvote.data, {'pontuacao': 1, 'meu_voto': 1})
+        toggle_off = self.client.post(vote_url, {'valor': 1}, format='json')
+        self.assertEqual(toggle_off.data, {'pontuacao': 0, 'meu_voto': 0})
+
+        downvote = self.client.post(vote_url, {'valor': -1}, format='json')
+        self.assertEqual(downvote.data, {'pontuacao': -1, 'meu_voto': -1})
+        switch_vote = self.client.post(vote_url, {'valor': 1}, format='json')
+        self.assertEqual(switch_vote.data, {'pontuacao': 1, 'meu_voto': 1})
+        self.assertEqual(Voto.objects.filter(resposta=resposta).count(), 1)

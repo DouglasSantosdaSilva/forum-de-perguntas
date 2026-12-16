@@ -1,11 +1,11 @@
 from django.contrib.auth import get_user_model, password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Q
+from django.db.models import Q, Sum
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
-from .models import Disciplina, Pergunta
+from .models import Disciplina, Pergunta, Resposta, Voto
 
 
 User = get_user_model()
@@ -185,3 +185,60 @@ class FecharPerguntaSerializer(serializers.Serializer):
 
 class MensagemSerializer(serializers.Serializer):
     mensagem = serializers.CharField()
+
+
+class RespostaSerializer(serializers.ModelSerializer):
+    autor = PerguntaAutorSerializer(read_only=True)
+    pergunta = serializers.PrimaryKeyRelatedField(read_only=True)
+    pontuacao = serializers.SerializerMethodField()
+    meu_voto = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Resposta
+        fields = (
+            'id',
+            'pergunta',
+            'autor',
+            'texto',
+            'criada_em',
+            'pontuacao',
+            'aceita',
+            'meu_voto',
+        )
+        read_only_fields = (
+            'id',
+            'pergunta',
+            'autor',
+            'criada_em',
+            'pontuacao',
+            'aceita',
+            'meu_voto',
+        )
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_pontuacao(self, obj):
+        if hasattr(obj, 'pontuacao_calculada'):
+            return obj.pontuacao_calculada
+        return obj.votos.aggregate(total=Sum('valor'))['total'] or 0
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_meu_voto(self, obj):
+        if hasattr(obj, 'meu_voto'):
+            return obj.meu_voto
+
+        request = self.context.get('request')
+        if request is None or not request.user.is_authenticated:
+            return 0
+        return obj.votos.filter(usuario=request.user).values_list(
+            'valor',
+            flat=True,
+        ).first() or 0
+
+
+class VotarRespostaSerializer(serializers.Serializer):
+    valor = serializers.ChoiceField(choices=Voto.Valor.choices)
+
+
+class VotoResultadoSerializer(serializers.Serializer):
+    pontuacao = serializers.IntegerField()
+    meu_voto = serializers.IntegerField()
