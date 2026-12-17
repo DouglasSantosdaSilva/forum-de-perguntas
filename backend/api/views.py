@@ -76,10 +76,15 @@ class RenovarTokenView(TokenRefreshView):
 class UsuarioAtualView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=UsuarioBasicoSerializer)
     def get(self, request):
         serializer = UsuarioBasicoSerializer(request.user)
         return Response(serializer.data)
 
+    @extend_schema(
+        request=UsuarioBasicoSerializer,
+        responses=UsuarioBasicoSerializer,
+    )
     def patch(self, request):
         serializer = UsuarioBasicoSerializer(
             request.user,
@@ -94,6 +99,10 @@ class UsuarioAtualView(APIView):
 class AlterarSenhaView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=AlterarSenhaSerializer,
+        responses={204: None},
+    )
     def post(self, request):
         serializer = AlterarSenhaSerializer(
             data=request.data,
@@ -235,6 +244,9 @@ class RespostaListaCriacaoView(generics.ListCreateAPIView):
         )
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return Resposta.objects.none()
+
         queryset = Resposta.objects.filter(
             pergunta=self.get_pergunta(),
         ).select_related('autor')
